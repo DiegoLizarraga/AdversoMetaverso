@@ -7,6 +7,9 @@ cada host o dominio es un **Palacio**; cada servicio, ruta o dato expuesto es un
 El modelo nunca toca una herramienta directamente: todo pasa por un `Executor` que
 valida argumentos, aplica el alcance, pide confirmación y audita.
 
+
+<img width="735" height="759" alt="image" src="https://github.com/user-attachments/assets/c7737c3a-affc-4700-8d61-2b629799c558" />
+
 ## Uso
 
 ```bash
@@ -113,6 +116,7 @@ y los de los binarios reales (`tests/test_tools_live.py`) también se ejecutan a
   `/usr/share/seclists`, o de los directorios que pongas en `ADVERSO_WORDLISTS` (separados por `:`).
 - **Plantillas de nuclei:** `nuclei -ut` descarga las oficiales (solo se usan las firmadas). Las tuyas,
   en `ADVERSO_NUCLEI_TEMPLATES`.
+<img width="474" height="266" alt="image" src="https://github.com/user-attachments/assets/32ddf251-4d14-4025-8a47-512f1a94a29c" />
 
 ## Garantías
 
@@ -134,3 +138,7 @@ y los de los binarios reales (`tests/test_tools_live.py`) también se ejecutan a
 Solo Linux (Kali/Debian): no hay ni habrá soporte para Windows.
 
 La app Android original vive en `legacy/android/`. Hoja de ruta en `PLAN.md`.
+
+<img width="236" height="236" alt="image" src="https://github.com/user-attachments/assets/d8674ffe-01b4-44a7-86fe-10098a1654d2" />
+
+
