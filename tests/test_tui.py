@@ -48,7 +48,7 @@ def test_refresca_cuando_otro_proceso_escribe(tmp_path):
                                          "target": "8.8.8.8", "reason": "fuera"}) + "\n")
             await pilot.pause(0.4)
             assert {r[4] for r in rows(app, "palacios")} == {"10.0.0.5", "10.0.0.9 (lab)"}
-            assert "denied_scope" in log_text(app) and "8.8.8.8" in log_text(app)
+            assert "deny nmap_scan 8.8.8.8" in log_text(app)
             assert "2 palacios" in str(app.query_one("#cabecera", Static).render())
             # bajar al segundo Palacio muestra sus Sombras (ninguna)
             app.query_one("#palacios", DataTable).focus()
@@ -62,16 +62,17 @@ def test_refresca_cuando_otro_proceso_escribe(tmp_path):
 def test_markup_hostil_no_se_interpreta(tmp_path):
     state = tmp_path / "s.json"
     with Store(state).transaction() as s:
-        s.palaces["10.0.0.5"] = {"ip": "10.0.0.5", "names": ["[bold red]x[/]"], "findings": {"f1": {
+        s.palaces["10.0.0.5"] = {"ip": "10.0.0.5", "names": ["[bold red]x[/]", chr(27) + "[2J"], "findings": {"f1": {
             "id": "f1", "source": "nikto", "title": "[link=http://evil]clic[/link] [blink]", "kind": "CORRUPT",
             "score": 82, "codename": "NIEBLA", "evidence": {"motivos": ["[reverse]"]}, "last_seen": 0}}}
 
     async def go():
         app = MetaversoApp(state, None)
         async with app.run_test(size=(150, 45)):
-            assert rows(app, "palacios")[0][4] == "10.0.0.5 ([bold red]x[/])"
+            assert rows(app, "palacios")[0][4] == "10.0.0.5 ([bold red]x[/], " + chr(92) + "x1b[2J)"
             assert rows(app, "sombras")[0][4] == "[link=http://evil]clic[/link] [blink]"
             assert "[reverse]" in str(app.query_one("#detalle", Static).render())
+            assert "[" not in str(app.query_one("#sombras", DataTable).border_title)
 
     run(go())
 

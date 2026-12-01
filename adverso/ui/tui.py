@@ -15,6 +15,7 @@ import signal
 import sys
 import threading
 import time
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -25,31 +26,44 @@ from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
 from textual.widgets import DataTable, Footer, RichLog, Static
 
-from ..core.findings import palace_rank, palace_score, palace_tier
-from ..core.models import ShadowKind, ThreatTier
+from ..core.findings import palace_rank, palace_score
+from ..core.models import ThreatTier
 from ..core.store import Store
+from ..core.text import clean
 from ..reports.card import render_markdown
+from .term import meter
+from .views import kind_name
 
 RED = "#e60012"
-TIER_STYLE = {
-    "CALMA": "grey70", "SOSPECHA": "cyan", "ALERTA": "yellow", "CAUTELA": f"bold {RED}", "EMERGENCIA": f"bold white on {RED}",
-}
+TIER_STYLE = {"CALMA": "grey62", "SOSPECHA": "cyan", "ALERTA": "orange1", "CAUTELA": f"bold {RED}", "EMERGENCIA": f"bold {RED}"}
+#: Evento de auditoría → (marca, estilo). Mismas marcas que los pasos del agente en la CLI.
 AUDIT_SHOWN = {
-    "run": "▶", "done": "✓", "denied_scope": "⊘", "confirmation": "?", "timeout": "…", "failed": "✗",
-    "invalid_args": "✗", "monitor_start": "◉", "monitor_stop": "◎", "monitor_error": "✗",
+    "run": ("run ", "bold"), "done": ("ok  ", "green3"), "denied_scope": ("deny", f"bold {RED}"),
+    "confirmation": ("ask ", "orange1"), "timeout": ("fail", RED), "failed": ("fail", RED), "invalid_args": ("fail", RED),
+    "monitor_start": ("mon ", "cyan"), "monitor_stop": ("mon ", "cyan"), "monitor_error": ("fail", f"bold {RED}"),
 }
+SPARK = "▁▂▃▄▅▆▇█"
 
 
 def tier_text(score: int) -> Text:
     t = ThreatTier.of(score)
-    return Text(f"{t.label} {score}", style=TIER_STYLE[t.label])
+    return Text(f"{t.label} {score}", style="bold white on " + RED if t.label == "EMERGENCIA" else TIER_STYLE[t.label])
 
 
-def shadow_label(kind: str) -> str:
-    try:
-        return ShadowKind[kind].display
-    except KeyError:
-        return kind
+def threat_text(score: int, cells: int = 8) -> Text:
+    """Medidor de bloques + puntuación, del color del nivel."""
+    style = TIER_STYLE[ThreatTier.of(score).label]
+    return Text.assemble((meter(score, cells), style), (f" {score:>3}", style))
+
+
+def sparkline(values: list[int]) -> str:
+    top = max(values, default=0)
+    return "".join(SPARK[0] if not v else SPARK[max(1, round(v * (len(SPARK) - 1) / top))] for v in values)
+
+
+def panel_title(text: str) -> str:
+    """Título de marco: Textual lo lee como markup, así que sin corchetes."""
+    return clean(text, 60).translate({ord("["): "(", ord("]"): ")"})
 
 
 class MetaversoApp(App[None]):
@@ -57,16 +71,25 @@ class MetaversoApp(App[None]):
     ENABLE_COMMAND_PALETTE = False
     CSS = f"""
     Screen {{ background: #0b0b0b; color: #f2f2f2; }}
-    #cabecera {{ height: 1; background: {RED}; color: white; text-style: bold; padding: 0 1; }}
+    #cabecera {{ height: 1; background: #0b0b0b; padding: 0 1; }}
     #cuerpo {{ height: 1fr; }}
-    #izquierda {{ width: 46%; }}
+    #izquierda {{ width: 44%; }}
     #derecha {{ width: 1fr; }}
-    DataTable {{ height: 1fr; background: #0b0b0b; scrollbar-color: {RED}; overflow-x: hidden; }}
-    DataTable > .datatable--header {{ background: #1a1a1a; color: {RED}; text-style: bold; }}
-    DataTable > .datatable--cursor {{ background: {RED}; color: white; text-style: bold; }}
-    .titulo {{ height: 1; color: {RED}; text-style: bold italic; padding: 0 1; }}
-    #detalle {{ height: 9; border: tall {RED}; padding: 0 1; background: #111111; }}
-    #vivo {{ height: 11; border: tall #333333; background: #050505; scrollbar-color: #444444; }}
+    DataTable, #detalle, #vivo {{
+        border: solid #3a3a3a; border-title-color: #f2f2f2; border-title-style: bold;
+        border-subtitle-color: #8a8a8a; background: #0b0b0b; scrollbar-size-vertical: 1;
+        scrollbar-color: #5a5a5a; scrollbar-background: #0b0b0b;
+    }}
+    DataTable {{ height: 1fr; overflow-x: hidden; }}
+    DataTable:focus, #vivo:focus {{ border: solid {RED}; border-title-color: {RED}; scrollbar-color: {RED}; background-tint: #0b0b0b 0%; }}
+    DataTable > .datatable--header {{ background: #0b0b0b; color: #8a8a8a; text-style: none; }}
+    DataTable > .datatable--cursor {{ background: #2a0a0d; text-style: bold; }}
+    DataTable:focus > .datatable--cursor {{ background: #4a0a10; }}
+    #detalle {{ height: 10; padding: 0 1; }}
+    #vivo {{ height: 12; }}
+    Footer {{ background: #0b0b0b; color: #8a8a8a; }}
+    FooterKey .footer-key--key {{ background: #0b0b0b; color: {RED}; text-style: bold; }}
+    FooterKey .footer-key--description {{ background: #0b0b0b; color: #8a8a8a; }}
     """
     BINDINGS = [
         Binding("q", "quit", "Salir"),
@@ -90,6 +113,8 @@ class MetaversoApp(App[None]):
         self._mtime = -1.0
         self._audit_pos = 0
         self._monitor_state = "apagado"
+        self._activity: deque[int] = deque([0] * 24, maxlen=24)  # consultas DNS por refresco
+        self._seen_queries = 0
 
     # --- composición -----------------------------------------------------------
 
@@ -97,19 +122,18 @@ class MetaversoApp(App[None]):
         yield Static(id="cabecera")
         with Horizontal(id="cuerpo"):
             with Vertical(id="izquierda"):
-                yield Static("PALACIOS", classes="titulo")
-                yield DataTable(id="palacios", cursor_type="row", zebra_stripes=True)
+                yield DataTable(id="palacios", cursor_type="row", cursor_foreground_priority="renderable")
             with Vertical(id="derecha"):
-                yield Static("SOMBRAS", id="titulo-sombras", classes="titulo")
-                yield DataTable(id="sombras", cursor_type="row", zebra_stripes=True)
+                yield DataTable(id="sombras", cursor_type="row", cursor_foreground_priority="renderable")
                 yield Static(id="detalle", markup=False)
-        yield Static("EN VIVO", classes="titulo")
         yield RichLog(id="vivo", max_lines=500, markup=False, wrap=False)
         yield Footer()
 
     def on_mount(self) -> None:
-        self.query_one("#palacios", DataTable).add_columns("", "RANGO", "AMENAZA", "SOMBRAS", "PALACIO")
-        self.query_one("#sombras", DataTable).add_columns("NOMBRE", "SOMBRA", "PUNT.", "ORIGEN", "HALLAZGO")
+        self.query_one("#palacios", DataTable).add_columns("", "rango", "amenaza", "n", "palacio")
+        self.query_one("#sombras", DataTable).add_columns("amenaza", "nombre", "tipo", "origen", "hallazgo")
+        for wid, title in (("palacios", "PALACIOS"), ("sombras", "SOMBRAS"), ("detalle", "DETALLE"), ("vivo", "EN VIVO")):
+            self.query_one(f"#{wid}").border_title = title
         if self.audit_path and self.audit_path.exists():
             self._audit_pos = self.audit_path.stat().st_size  # solo lo nuevo
         self.refresh_data()
@@ -148,21 +172,20 @@ class MetaversoApp(App[None]):
 
     def _set_monitor_state(self, state: str) -> None:
         self._monitor_state = state
-        self.log_line(Text(f"monitor: {state}", style="bold yellow" if "error" not in state else f"bold {RED}"))
+        failed = state.startswith("error")
+        self.log_line(Text.assemble((time.strftime("%H:%M:%S  "), "grey42"), ("fail " if failed else "mon  ", RED if failed else "cyan"),
+                                    (f"monitor: {clean(state)}", "bold" if failed else "")))
         self.refresh_data(force=True)
 
     def on_dns_event(self, ev: Any) -> None:
         v = ev.verdict
-        line = Text.assemble(
-            (time.strftime("%H:%M:%S ", time.localtime(ev.ts)), "grey50"),
-            ("DNS ", "bold"),
-            (f"{ev.palace:<22} ", "white"),
-            (ev.domain, "bold white" if v.score >= self.monitor.min_score else "grey70"),
-            (f" ({ev.qtype}) ", "grey50"),
-            tier_text(v.score),
-            (f" {v.kind.display}", TIER_STYLE[v.tier.label]),
-        )
-        self.log_line(line)
+        saved = v.score >= self.monitor.min_score
+        self.log_line(Text.assemble(
+            (time.strftime("%H:%M:%S  ", time.localtime(ev.ts)), "grey42"), ("dns  ", "cyan" if saved else "grey42"),
+            threat_text(v.score, 6), "  ",
+            (f"{clean(ev.palace, 20):<20} ", "grey70"), (clean(ev.domain), "bold" if saved else "grey62"),
+            (f" {ev.qtype}", "grey42"), (f"  {kind_name(v.kind.name)} · {clean(v.category)}", TIER_STYLE[v.tier.label]),
+        ))
 
     # --- refresco desde disco -----------------------------------------------------
 
@@ -181,12 +204,18 @@ class MetaversoApp(App[None]):
     def _update_header(self) -> None:
         palaces = self.store.palaces
         shadows = sum(len(p["findings"]) for p in palaces.values())
-        mon = ""
+        sep = ("  │  ", "grey30")
+        line = Text.assemble(("ADVERSO", f"bold {RED}"), (" METAVERSO", "bold"), sep,
+                             f"{len(palaces)} palacios  {shadows} sombras")
         if self.monitor is not None:
             st = self.monitor.stats
-            mon = f"  ·  monitor: {self._monitor_state} · {st.queries} consultas · {st.new_shadows} sombras nuevas"
-        self.query_one("#cabecera", Static).update(
-            Text(f"◆ METAVERSO  ·  {len(palaces)} palacios · {shadows} sombras{mon}"))
+            self._activity.append(max(0, st.queries - self._seen_queries))
+            self._seen_queries = st.queries
+            line.append_text(Text.assemble(
+                sep, "monitor ", (clean(self._monitor_state, 60), RED if self._monitor_state.startswith("error") else "green3"),
+                f"  {st.queries} consultas  {st.new_shadows} nuevas  ", (sparkline(list(self._activity)), RED)))
+        line.append_text(Text.assemble(sep, (time.strftime("%H:%M:%S"), "grey62")))
+        self.query_one("#cabecera", Static).update(line)
 
     def _fill_palaces(self) -> None:
         table = self.query_one("#palacios", DataTable)
@@ -196,10 +225,11 @@ class MetaversoApp(App[None]):
             rank, score = palace_rank(p), palace_score(p)
             name = p["ip"] + (f" ({', '.join(p['names'])})" if p.get("names") else "")
             table.add_row(
-                Text(rank.letter, style=f"bold {RED}" if rank.letter in "SA" else "bold"),
-                Text(rank.label), tier_text(score), Text(str(len(p["findings"])), justify="right"), Text(name),
+                Text(f" {rank.letter} ", style=f"bold white on {RED}" if rank.letter in "SA" else "bold black on grey62"),
+                Text(rank.label), threat_text(score), Text(str(len(p["findings"])), justify="right"), Text(clean(name)),
                 key=p["ip"],
             )
+        table.border_subtitle = str(len(ordered)) if ordered else ""
         keys = [p["ip"] for p in ordered]
         if self.selected not in keys:
             self.selected = keys[0] if keys else None
@@ -211,37 +241,39 @@ class MetaversoApp(App[None]):
         table = self.query_one("#sombras", DataTable)
         table.clear()
         p = self.store.palaces.get(self.selected or "")
-        title = self.query_one("#titulo-sombras", Static)
         if p is None:
-            title.update(Text("SOMBRAS"))
+            table.border_title, table.border_subtitle = "SOMBRAS", ""
             self.query_one("#detalle", Static).update(Text("Sin Palacios todavía. Lanza un reconocimiento o el monitor.", style="grey50"))
             return
-        title.update(Text(f"SOMBRAS DE {p['ip']}"))
+        table.border_title, table.border_subtitle = panel_title(f"SOMBRAS · {p['ip']}"), str(len(p["findings"]))
         for f in sorted(p["findings"].values(), key=lambda f: -f["score"]):
             table.add_row(
-                Text(f["codename"], style="bold"), Text(shadow_label(f["kind"])), tier_text(f["score"]),
-                Text(f["source"], style="grey50"), Text(f["title"]), key=f["id"],
+                threat_text(f["score"], 6), Text(clean(f["codename"]), style="bold"), Text(kind_name(f["kind"])),
+                Text(clean(f["source"]), style="grey62"), Text(clean(f["title"])), key=f["id"],
             )
         self._show_detail(next(iter(sorted(p["findings"].values(), key=lambda f: -f["score"])), None))
 
     def _show_detail(self, f: dict[str, Any] | None) -> None:
         detail = self.query_one("#detalle", Static)
+        detail.border_subtitle = ""
         if f is None:
             detail.update(Text("Palacio sin Sombras.", style="grey50"))
             return
-        text = Text.assemble((f"{f['codename']} · {shadow_label(f['kind'])} · ", f"bold {RED}"), tier_text(f["score"]), "\n")
-        text.append(f["title"] + "\n", style="bold")
+        text = Text.assemble((f"{clean(f['codename'])}  ", "bold"), tier_text(f["score"]),
+                             (f"  SOMBRA {kind_name(f['kind'])}\n", "grey70"))
+        text.append(clean(f["title"]) + "\n", style="bold")
         ev = f.get("evidence")
         if isinstance(ev, dict):
             for reason in ev.get("motivos", [])[:3]:
-                text.append(f"· {reason}\n", style="grey70")
-            extra = {k: v for k, v in ev.items() if k != "motivos" and v not in (None, [], "")}
-            if extra:
-                text.append(json.dumps(extra, ensure_ascii=False)[:300], style="grey50")
+                text.append(f"  - {clean(reason)}\n", style="grey70")
+            pairs = [(k, v) for k, v in ev.items() if k != "motivos" and v not in (None, [], "")]
+            for k, v in pairs[:4]:
+                shown = ", ".join(map(str, v)) if isinstance(v, list) else v
+                text.append_text(Text.assemble((f"  {clean(k, 14):<14}", "grey42"), (clean(shown, 160) + "\n", "grey70")))
         elif ev is not None:
-            text.append(json.dumps(ev, ensure_ascii=False, default=str)[:300], style="grey50")
+            text.append("  " + clean(json.dumps(ev, ensure_ascii=False, default=str), 300) + "\n", style="grey62")
         seen = time.strftime("%Y-%m-%d %H:%M", time.localtime(f.get("last_seen", 0)))
-        text.append(f"\núltima vez: {seen} · origen: {f['source']}", style="grey50")
+        detail.border_subtitle = panel_title(f"{f['source']} · {seen}")
         detail.update(text)
 
     def _tail_audit(self) -> None:
@@ -265,17 +297,15 @@ class MetaversoApp(App[None]):
                 e = json.loads(raw)
             except ValueError:
                 continue
-            icon = AUDIT_SHOWN.get(e.get("event"))
-            if icon is None:
+            if not isinstance(e, dict) or e.get("event") not in AUDIT_SHOWN:
                 continue
-            what = " ".join(str(x) for x in (e.get("tool"), e.get("target") or e.get("source")) if x)
+            tag, style = AUDIT_SHOWN[e["event"]]
+            what = " ".join(clean(x) for x in (e.get("tool"), e.get("target") or e.get("source")) if x)
             extra = e.get("reason") or e.get("error") or ("aprobada" if e.get("approved") else
                                                          "denegada" if "approved" in e else "")
-            style = f"bold {RED}" if e["event"] in ("denied_scope", "failed", "monitor_error") else "white"
             self.log_line(Text.assemble(
-                (time.strftime("%H:%M:%S ", time.localtime(e.get("ts", time.time()))), "grey50"),
-                ("AGENTE " if e.get("tool") else "", "bold"), (f"{icon} {e['event']} ", style), (what, "white"),
-                (f"  {extra}" if extra else "", "grey70"),
+                (time.strftime("%H:%M:%S  ", time.localtime(e.get("ts", time.time()))), "grey42"), (f"{tag} ", style),
+                what, (f"  {clean(extra)}" if extra else "", "grey62"),
             ))
 
     # --- eventos y acciones -------------------------------------------------------
