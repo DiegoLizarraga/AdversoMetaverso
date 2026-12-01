@@ -32,4 +32,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         python3-textual tcpdump librsvg2-bin \
     && rm -rf /var/lib/apt/lists/*
 
+# Fase 5: más herramientas. Las plantillas de nuclei no se descargan aquí: cada quien
+# decide cuáles usa (`nuclei -ut`); los tests llevan la suya.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        masscan ffuf nuclei tshark sslscan exploitdb subfinder theharvester openssl \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /work

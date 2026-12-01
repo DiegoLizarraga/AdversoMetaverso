@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -27,7 +28,8 @@ def test_swap_host():
     assert swap_host("http://lab.local/", "fe80::1") == "http://[fe80::1]/"
 
 
-def test_comandos_usan_la_ip_fijada(tmp_path):
+def test_comandos_usan_la_ip_fijada(tmp_path, monkeypatch):
+    monkeypatch.setenv("ADVERSO_WORDLISTS", str(Path(__file__).parent))
     pin = Pin("lab.local", "192.168.56.10")
     assert Nmap().build_command({"target": "lab.local"}, pin)[-1] == "192.168.56.10"
     g = Gobuster().build_command({"url": "https://lab.local:8443", "wordlist": __file__}, pin)

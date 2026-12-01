@@ -139,7 +139,8 @@ class WhatWeb(Tool):
     def build_command(self, args, pin: Pin | None = None):
         url = require_str(args, "url")
         self.target_of(args)
-        cmd = ["whatweb", "--color=never", "-a", "1", "--log-json=-"]
+        # Sin seguir redirecciones: un sitio autorizado podría mandarnos contra un tercero.
+        cmd = ["whatweb", "--color=never", "-a", "1", "--follow-redirect=never", "--log-json=-"]
         if pin:
             cmd += ["--header", f"Host: {host_header(url)}"]
             url = swap_host(url, pin.ip)
@@ -161,3 +162,62 @@ class WhatWeb(Tool):
                 vals = [v for k in ("version", "string") for v in (info.get(k) or [])]
                 techs[name] = vals[:3]
         return {"http_status": status, "technologies": techs}
+
+
+class Subfinder(Tool):
+    name = "subfinder_domain"
+    binary = "subfinder"
+    description = "Enumera subdominios de un dominio en fuentes públicas. Pasiva y rápida."
+    passive = True
+    timeout = 180
+    parameters = {"type": "object", "properties": {"domain": {"type": "string"}}, "required": ["domain"]}
+
+    def target_of(self, args):
+        return valid_name(require_str(args, "domain"))
+
+    def build_command(self, args, pin: Pin | None = None):
+        return ["subfinder", "-d", self.target_of(args), "-silent", "-oJ", "-duc", "-timeout", "20", "-max-time", "2"]
+
+    def parse(self, stdout, stderr, args):
+        hosts: set[str] = set()
+        for line in stdout.splitlines():
+            try:
+                name = str(json.loads(line)["host"]).lower()
+            except (ValueError, KeyError, TypeError):
+                continue
+            if _NAME.match(name):
+                hosts.add(name)
+        return {"hosts": [{"name": n, "ip": None} for n in sorted(hosts)][:500], "emails": []}
+
+
+_QUERY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._+/-]{1,79}$")
+
+
+class SearchSploit(Tool):
+    name = "searchsploit_lookup"
+    binary = "searchsploit"
+    description = "Busca exploits públicos de un producto y versión en la copia local de Exploit-DB. No toca la red."
+    passive = True
+    timeout = 60
+    parameters = {"type": "object", "properties": {
+        "query": {"type": "string", "description": "producto y versión, ej. 'vsftpd 2.3.4'"}}, "required": ["query"]}
+
+    def target_of(self, args):
+        q = require_str(args, "query")
+        if not _QUERY.match(q) or any(w.startswith("-") for w in q.split()):
+            raise ToolError("query inválida: solo producto y versión, ej. 'vsftpd 2.3.4'")
+        return q
+
+    def build_command(self, args, pin: Pin | None = None):
+        return ["searchsploit", "--json", "--disable-colour", *self.target_of(args).split()]
+
+    def parse(self, stdout, stderr, args):
+        try:
+            data = json.loads(stdout)
+        except ValueError:
+            raise ToolError("salida de searchsploit ilegible")
+        hits = data.get("RESULTS_EXPLOIT") or []
+        return {"total": len(hits), "exploits": [
+            {"id": h.get("EDB-ID"), "title": h.get("Title"), "type": h.get("Type"), "platform": h.get("Platform"),
+             "date": h.get("Date_Published"), "verified": h.get("Verified") == "1",
+             "cve": [c for c in str(h.get("Codes", "")).split(";") if c.startswith("CVE-")]} for h in hits[:30]]}

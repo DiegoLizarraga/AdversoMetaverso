@@ -5,7 +5,7 @@ import re
 from .base import Pin, Tool, ToolError, require_str, swap_host, url_host
 
 _ITEM = re.compile(r"^\+ (?:\[(?P<id>\d+)\] )?(?P<text>.+)$")
-_NOISE_START = ("Target ", "Start Time", "End Time", "Platform:")
+_NOISE_START = ("Target ", "Start Time", "End Time", "Platform:", "No CGI Directories found")
 _NOISE_ANY = ("host(s) tested", " requests: ")
 
 

@@ -144,7 +144,7 @@ def run_mcp(a: Any) -> int:
     from ..core.store import Store
     from ..scope.audit import AuditLog
     from ..scope.guard import Scope
-    from ..tools.executor import deny_all
+    from ..tools.executor import deny_all, select_tools
     from .bridge import BridgeClient
 
     try:
@@ -152,9 +152,15 @@ def run_mcp(a: Any) -> int:
     except FileNotFoundError:
         print(f"adverso mcp: no existe {a.scope}", file=sys.stderr)
         return 2
+    try:
+        tools = select_tools(a.tools)
+    except ValueError as e:
+        print(f"adverso mcp: {e}", file=sys.stderr)
+        return 2
     bridge_path = a.bridge or os.environ.get("ADVERSO_BRIDGE")
     bridge = BridgeClient(bridge_path) if bridge_path else None
-    executor = Executor(scope, AuditLog(a.audit), confirm=bridge.confirm if bridge else deny_all, store=Store(a.state))
+    executor = Executor(scope, AuditLog(a.audit), confirm=bridge.confirm if bridge else deny_all,
+                        tools=tools, store=Store(a.state))
     server = McpServer(executor, max_calls=a.max_calls, on_event=bridge.event if bridge else None)
     server.serve()
     return 0

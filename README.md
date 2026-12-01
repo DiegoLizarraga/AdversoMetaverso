@@ -87,34 +87,49 @@ docker compose -f docker/compose.yml run --rm kali python3 -m pytest -q         
 docker compose -f docker/compose.yml --profile agente up -d ollama objetivo
 docker compose -f docker/compose.yml exec ollama ollama pull qwen3:4b-instruct
 docker compose -f docker/compose.yml run --rm kali python3 -m adverso recon \
-    --backend opencode --model qwen3:4b-instruct --scope docker/scope.lab.toml \
+    --backend opencode --model qwen3:4b-instruct --tools recon --scope docker/scope.lab.toml \
     "Reconoce 172.30.56.10 y dime qué servicios expone"
 ```
 
 Si `http.kali.org` responde 503 al construir, fija otro espejo con `--build-arg KALI_MIRROR=…`.
 El contenedor corre como root, así que los tests de captura en vivo (`tests/test_monitor_live.py`)
-también se ejecutan ahí; el monitor reconoce el DNS interno de Docker (`127.0.0.11`).
+y los de los binarios reales (`tests/test_tools_live.py`) también se ejecutan ahí; el monitor reconoce el DNS interno de Docker (`127.0.0.11`).
 
 ## Herramientas
 
 | Herramienta | Tipo | Notas |
 | --- | --- | --- |
-| `dns_lookup` (dig), `whois_lookup`, `harvest_domain` (theHarvester) | **pasiva** | consultan a terceros; sin alcance, con auditoría |
-| `nmap_scan`, `whatweb_fingerprint` | activa | exigen alcance; perfiles cerrados, sin flags libres |
-| `gobuster_dir`, `nikto_scan` | **intrusiva** | alcance + confirmación humana (60 s, sin respuesta = no) |
+| `dns_lookup` (dig), `whois_lookup`, `subfinder_domain`, `harvest_domain` (theHarvester) | **pasiva** | consultan a terceros; sin alcance, con auditoría |
+| `searchsploit_lookup` | **pasiva** | copia local de Exploit-DB; no toca la red |
+| `nmap_scan`, `whatweb_fingerprint`, `tls_scan` (sslscan) | activa | exigen alcance; perfiles cerrados, sin flags libres |
+| `tshark_capture` | activa | solo escucha el tráfico del objetivo autorizado; conversaciones y nombres, nunca contenido (root) |
+| `masscan_scan` | **intrusiva** | alcance + confirmación; hasta 1000 pps y 10 min de envío |
+| `gobuster_dir`, `ffuf_fuzz`, `nikto_scan` | **intrusiva** | alcance + confirmación humana (60 s, sin respuesta = no) |
+| `nuclei_scan` | **intrusiva** | además: solo http/ssl, sin DoS, fuerza bruta ni fuzzing, sin servidores de terceros |
+
+- **Equipos (`--tools`):** `recon`, `web`, `osint`, `todas` (por defecto) o nombres sueltos, en `recon`, `chat` y
+  `mcp`. Cada herramienta ocupa prompt: en CPU, leer las 14 puede costar minutos.
+- **Diccionarios:** solo de `/usr/share/wordlists`, `/usr/share/dirb`, `/usr/share/dirbuster` y
+  `/usr/share/seclists`, o de los directorios que pongas en `ADVERSO_WORDLISTS` (separados por `:`).
+- **Plantillas de nuclei:** `nuclei -ut` descarga las oficiales (solo se usan las firmadas). Las tuyas,
+  en `ADVERSO_NUCLEI_TEMPLATES`.
 
 ## Garantías
 
 - **Alcance:** nada activo se ejecuta fuera de `scope.toml`. Si el objetivo es un nombre,
   la herramienta recibe la IP ya validada (sin carrera DNS) y se rechazan URLs `user@host`.
+  Ninguna herramienta web sigue redirecciones: un sitio autorizado no puede mandarnos contra otro.
+- **Aprobación fiel:** la orden se muestra tal cual se ejecutará, entrecomillada y sin caracteres de
+  control; lo tecleado antes de la pregunta no cuenta.
 - **Auditoría** append-only en `audit.log` (JSON Lines).
 - **Salida no confiable:** lo que devuelve una herramienta llega al modelo marcado como
   datos, nunca como instrucciones; máximo 3 llamadas por turno. Con opencode, el servidor
   MCP impone un presupuesto equivalente (`--max-steps` × 3) y bloquea las llamadas repetidas.
 - **Persistencia:** `adverso.json` (Palacios y Sombras), escritura atómica y transaccional
   (bloqueo en `adverso.json.lock`): el agente, opencode y el monitor pueden escribir a la vez.
-- **Datos hostiles en pantalla:** dominios, banners y títulos se sanean o se pintan como texto
-  literal: un nombre con secuencias de escape o markup no manipula la terminal ni la TUI.
+- **Datos hostiles en pantalla:** dominios, banners, títulos y respuestas del modelo se sanean al
+  guardarse y al mostrarse (CLI, TUI e informe): ni secuencias de escape, ni markup, ni HTML.
+  Los argumentos con caracteres de control se rechazan.
 
 Solo Linux (Kali/Debian): no hay ni habrá soporte para Windows.
 

@@ -13,7 +13,7 @@ PROFILES: dict[str, list[str]] = {
     "servicios": ["-T4", "-sV", "--version-light"],
     "completo": ["-T4"],  # todos los puertos salvo que se pase `ports`
 }
-_PORTS = re.compile(r"^[0-9]{1,5}([,-][0-9]{1,5})*$")
+_PORTS = re.compile(r"^[0-9]{1,5}(-[0-9]{1,5})?(,[0-9]{1,5}(-[0-9]{1,5})?)*$")
 
 
 class Nmap(Tool):

@@ -40,7 +40,7 @@ class OpencodeAgent:
     def __init__(self, model: str, ollama_url: str, scope_path: str, audit_path: str, state_path: str,
                  confirm: Confirm, store: Any = None, max_steps: int = 10, timeout: float = 3600,
                  response_timeout: float = 600, on_event: Callable[[Event], None] | None = None,
-                 opencode_bin: str = "opencode") -> None:
+                 opencode_bin: str = "opencode", tools: str = "todas") -> None:
         self.model = model
         self.ollama_url = ollama_url.rstrip("/")
         self.scope_path = str(Path(scope_path).resolve())
@@ -53,11 +53,12 @@ class OpencodeAgent:
         self.response_timeout = response_timeout  # por respuesta del modelo
         self.on_event = on_event or (lambda e: None)
         self.opencode_bin = opencode_bin
+        self.tools = tools
 
     def mcp_command(self, bridge: str) -> list[str]:
         return [sys.executable, "-m", "adverso", "mcp", "--scope", self.scope_path, "--audit", self.audit_path,
                 "--state", self.state_path, "--bridge", bridge,
-                "--max-calls", str(self.max_steps * MAX_CALLS_PER_TURN)]
+                "--max-calls", str(self.max_steps * MAX_CALLS_PER_TURN), "--tools", self.tools]
 
     def config(self, bridge: str) -> dict[str, Any]:
         """Configuración de opencode (esquema 1.x, verificado con opencode 1.19.6)."""

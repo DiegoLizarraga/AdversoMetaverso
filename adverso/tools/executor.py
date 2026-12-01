@@ -14,10 +14,15 @@ from typing import Any, Callable
 from ..scope.audit import AuditLog
 from ..scope.guard import OutOfScope, Scope
 from .base import Pin, Tool, ToolError
+from .ffuf import Ffuf
 from .gobuster import Gobuster
+from .masscan import Masscan
 from .nikto import Nikto
 from .nmap import Nmap
-from .osint import Dig, TheHarvester, WhatWeb, Whois
+from .nuclei import Nuclei
+from .osint import Dig, SearchSploit, Subfinder, TheHarvester, WhatWeb, Whois
+from .sslscan import SslScan
+from .tshark import Tshark
 
 #: Recibe (herramienta, objetivo, comando) y devuelve True si el humano aprueba.
 Confirm = Callable[[Tool, str, list[str]], bool]
@@ -28,7 +33,35 @@ def deny_all(tool: Tool, target: str, cmd: list[str]) -> bool:
 
 
 def default_tools() -> dict[str, Tool]:
-    return {t.name: t for t in (Nmap(), Gobuster(), Nikto(), Dig(), Whois(), TheHarvester(), WhatWeb())}
+    return {t.name: t for t in (
+        Dig(), Whois(), Subfinder(), TheHarvester(), SearchSploit(),  # pasivas
+        Nmap(), WhatWeb(), SslScan(), Tshark(),  # activas: alcance
+        Masscan(), Gobuster(), Ffuf(), Nikto(), Nuclei(),  # intrusivas: alcance + confirmación
+    )}
+
+
+#: Equipos por tipo de tarea. Cada herramienta ocupa prompt: en CPU, leer las 14 puede
+#: tardar minutos, y un modelo pequeño elige mejor entre pocas.
+TOOLSETS: dict[str, tuple[str, ...]] = {
+    "osint": ("dns_lookup", "whois_lookup", "subfinder_domain", "harvest_domain", "searchsploit_lookup"),
+    "recon": ("dns_lookup", "whois_lookup", "nmap_scan", "whatweb_fingerprint", "tls_scan", "searchsploit_lookup"),
+    "web": ("nmap_scan", "whatweb_fingerprint", "tls_scan", "gobuster_dir", "ffuf_fuzz", "nikto_scan", "nuclei_scan"),
+}
+
+
+def select_tools(spec: str = "todas") -> dict[str, Tool]:
+    """«todas», uno o varios equipos, o nombres sueltos separados por comas."""
+    every = default_tools()
+    names: set[str] = set()
+    for part in filter(None, (p.strip() for p in spec.split(","))):
+        if part == "todas":
+            return every
+        if part not in TOOLSETS and part not in every:
+            raise ValueError(f"equipo o herramienta desconocida: {part} (equipos: todas, {', '.join(TOOLSETS)})")
+        names.update(TOOLSETS.get(part, (part,)))
+    if not names:
+        raise ValueError("--tools vacío")
+    return {n: t for n, t in every.items() if n in names}
 
 
 class Executor:

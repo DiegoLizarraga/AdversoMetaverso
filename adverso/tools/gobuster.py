@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import os
 import re
 from typing import Any
 
+from . import wordlists
 from .base import Pin, Tool, ToolError, host_header, require_str, swap_host, url_host, url_parts
+from .wordlists import DEFAULT_WORDLIST
 
-DEFAULT_WORDLIST = "/usr/share/wordlists/dirb/common.txt"
 _LINE = re.compile(r"^(?P<path>/?\S+)\s+(?:\(Status: (?P<st>\d+)\)\s*)?(?:\[Size: (?P<size>\d+)\])?(?:\s*\[--> (?P<redir>\S+)\])?")
 
 
@@ -32,9 +32,7 @@ class Gobuster(Tool):
     def build_command(self, args, pin: Pin | None = None):
         url = require_str(args, "url")
         self.target_of(args)
-        wl = args.get("wordlist") or DEFAULT_WORDLIST
-        if not os.path.isfile(wl):
-            raise ToolError(f"diccionario no encontrado: {wl}")
+        wl = wordlists.resolve(args)
         threads = int(args.get("threads", 5))
         if not 1 <= threads <= 20:
             raise ToolError("threads fuera de rango (1-20)")

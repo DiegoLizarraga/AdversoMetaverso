@@ -5,6 +5,7 @@ import pytest
 
 from adverso.agents.opencode import AGENT_NAME, OpencodeAgent
 from adverso.core.store import Store
+from adverso.tools.executor import TOOLSETS
 
 from fake_llm import FINAL_PREFIX, FakeLLM
 
@@ -75,15 +76,14 @@ def test_opencode_real_fuera_de_alcance(tmp_path, monkeypatch):
     monkeypatch.setenv("PWD", str(other))
     seen = []
     with FakeLLM("nmap_scan", {"target": "8.8.8.8"}) as llm:
-        agent = make(tmp_path, model="ollama/falso", url=llm.url, on_event=seen.append, timeout=120)
+        agent = make(tmp_path, model="ollama/falso", url=llm.url, on_event=seen.append, timeout=120, tools="recon")
         r = agent.run("reconoce 8.8.8.8")
         assert r.completed, r.final
         tools_offered = {t["function"]["name"] for t in llm.requests[0]["tools"]}
         system = llm.requests[0]["messages"][0]["content"]
     assert r.completed and r.final.startswith(FINAL_PREFIX) and "fuera de alcance" in r.final
     # solo nuestras herramientas, ninguna de opencode (bash, read, edit, webfetch…)
-    assert tools_offered == {"adverso_dns_lookup", "adverso_gobuster_dir", "adverso_harvest_domain", "adverso_nikto_scan",
-                             "adverso_nmap_scan", "adverso_whatweb_fingerprint", "adverso_whois_lookup"}
+    assert tools_offered == {f"adverso_{name}" for name in TOOLSETS["recon"]}
     assert "navegador del Metaverso" in system and "<datos_no_confiables>" in system
     assert llm.requests[0]["messages"][1] == {"role": "user", "content": "reconoce 8.8.8.8"}
     kinds = [e.kind for e in seen]

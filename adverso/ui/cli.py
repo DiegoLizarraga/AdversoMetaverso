@@ -1,61 +1,95 @@
-"""CLI: recon (agente), palaces, report, doctor."""
+"""CLI: recon y chat (agente), monitor, tui, palaces, report, doctor, mcp."""
 
 from __future__ import annotations
 
 import argparse
 import importlib.util
-import json
 import os
 import shutil
 import signal
 import sys
-import time
 import urllib.request
 from typing import Any
 
-from ..agents.base import Agent, Event, Runner
+from ..agents.base import Agent, AgentResult, Event, Runner
 from ..agents.ollama import DEFAULT_URL as OLLAMA_URL, OllamaClient
 from ..agents.openai_compat import DEFAULT_KEY_ENV, DEFAULT_URL as OPENAI_URL, OpenAICompatClient
-from ..core.findings import palace_rank, palace_score
 from ..core.store import Store
+from ..core.text import clean, clean_block
 from ..reports.card import render_markdown
 from ..scope.audit import AuditLog
 from ..scope.guard import Scope
 from ..tools.base import Tool
-from ..tools.executor import Executor
-
+from ..tools.executor import TOOLSETS, Executor, default_tools, select_tools
+from ..tools.wordlists import DEFAULT_WORDLIST
+from . import views
+from .term import BOLD, DIM, STATUS, colored, fields, mark, paint, rule, width
 
 APPROVAL_TIMEOUT = 60
 
 
 def ask_operator(tool: Tool, target: str, cmd: list[str], timeout: float = APPROVAL_TIMEOUT) -> bool:
-    """Confirmación humana en terminal. Sin respuesta en `timeout` s: DENEGADA."""
-    import select
+    """Confirmación humana en terminal. Sin respuesta en `timeout` s: DENEGADA.
 
-    print(f"\n⚠  ACCIÓN INTRUSIVA: {tool.name} contra {target}\n   $ {' '.join(cmd)}", file=sys.stderr)
-    if not sys.stdin.isatty():
-        print("   (sin terminal interactiva: denegada)", file=sys.stderr)
-        return False
-    print(f"   ¿Aprobar? [s/N] ({int(timeout)} s, sin respuesta = no) ", end="", file=sys.stderr, flush=True)
-    ready, _, _ = select.select([sys.stdin], [], [], timeout)
-    if not ready:
-        print("\n   tiempo agotado: denegada", file=sys.stderr)
-        return False
-    return sys.stdin.readline().strip().lower() in ("s", "si", "sí", "y", "yes")
+    Se aprueba lo que se ve: la orden sale entrecomillada como en un shell y sin
+    caracteres de control, y se descarta lo tecleado antes de la pregunta.
+    """
+    import select
+    import shlex
+
+    on, cols = colored(sys.stderr), width(sys.stderr)
+    with STATUS:  # la línea de estado no pisa la pregunta
+        STATUS.say("\n" + rule("ACCIÓN INTRUSIVA", "", on, min(cols, 78)))
+        order = shlex.join(clean(c) for c in cmd)
+        for line in fields([("herramienta", clean(tool.name)), ("objetivo", clean(target)),
+                            ("orden", paint(order, BOLD, on))], on, 11):
+            STATUS.say(line)
+        if not sys.stdin.isatty():
+            STATUS.say("  sin terminal interactiva: denegada")
+            return False
+        _drop_typeahead()
+        STATUS.say(f"  ¿aprobar? [s/N] ({int(timeout)} s, sin respuesta = no) › ", end="")
+        ready, _, _ = select.select([sys.stdin], [], [], timeout)
+        if not ready:
+            STATUS.say("\n  tiempo agotado: denegada")
+            return False
+        return sys.stdin.readline().strip().lower() in ("s", "si", "sí", "y", "yes")
+
+
+def _drop_typeahead() -> None:
+    """Una «s» tecleada antes de la pregunta no puede aprobarla."""
+    try:
+        import termios
+        termios.tcflush(sys.stdin, termios.TCIFLUSH)
+    except Exception:  # sin terminal de verdad (tests): nada que descartar
+        pass
 
 
 def show(ev: Event) -> None:
+    """Pasos del agente en stderr, una línea por paso."""
+    cols = width(sys.stderr) if sys.stderr.isatty() else None
+    line = views.agent_event(ev.kind, ev.data, colored(sys.stderr), cols)
+    if line is not None:
+        STATUS.say(line)
     if ev.kind == "tool_call":
-        print(f"→ {ev.data['name']} {json.dumps(ev.data['args'], ensure_ascii=False)}", file=sys.stderr)
+        STATUS.label(f"ejecutando {ev.data.get('name')}")
     elif ev.kind == "tool_result":
-        r = ev.data["result"]
-        print(f"  {'✓' if r.get('ok') else '✗'} {r.get('error', 'ok')}", file=sys.stderr)
-    elif ev.kind == "error":
-        print(f"! {ev.data['error']}", file=sys.stderr)
+        STATUS.label("modelo")
+
+
+def run_task(agent: Runner, task: str) -> AgentResult:
+    """Ejecuta una tarea con la línea de estado (tiempo transcurrido) a la vista."""
+    STATUS.start("modelo")
+    try:
+        return agent.run(task)
+    finally:
+        STATUS.stop()
 
 
 BACKENDS = ("ollama", "openai", "opencode")
 DEFAULT_MODEL = "qwen3:8b"
+TOOLS_HELP = (f"equipo: todas, {', '.join(TOOLSETS)}, o nombres separados por comas. Menos herramientas = "
+              "prompt más corto: se nota mucho en CPU")
 
 
 def add_agent_args(p: argparse.ArgumentParser) -> None:
@@ -72,6 +106,7 @@ def add_agent_args(p: argparse.ArgumentParser) -> None:
                    help="variable de entorno con la clave de la API (solo --backend openai)")
     p.add_argument("--text-tools", action="store_true",
                    help="protocolo JSON en texto, para modelos sin tool calling (ollama/openai)")
+    p.add_argument("--tools", default="todas", help=TOOLS_HELP)
     p.add_argument("--max-steps", type=int, default=10)
     p.add_argument("--timeout", type=float, default=600, help="segundos por respuesta del modelo")
 
@@ -87,6 +122,7 @@ def build_agent(a: argparse.Namespace, executor: Executor, on_event=show) -> Run
             scope_path=a.scope, audit_path=a.audit, state_path=a.state,
             confirm=executor.confirm, store=executor.store,
             max_steps=a.max_steps, timeout=a.timeout * a.max_steps, response_timeout=a.timeout, on_event=on_event,
+            tools=a.tools,
         )
     if a.backend == "openai":
         if not a.model:
@@ -99,6 +135,14 @@ def build_agent(a: argparse.Namespace, executor: Executor, on_event=show) -> Run
     return Agent(client, executor, max_steps=a.max_steps, on_event=on_event)
 
 
+def build_executor(a: argparse.Namespace, scope: Scope) -> Executor:
+    try:
+        tools = select_tools(a.tools)
+    except ValueError as e:
+        raise SystemExit(f"--tools: {e}")
+    return Executor(scope, AuditLog(a.audit), confirm=ask_operator, tools=tools, store=Store(a.state))
+
+
 def _reachable(url: str, headers: dict[str, str] | None = None) -> bool:
     try:
         urllib.request.urlopen(urllib.request.Request(url, headers=headers or {}), timeout=3).close()
@@ -109,19 +153,22 @@ def _reachable(url: str, headers: dict[str, str] | None = None) -> bool:
 
 def doctor(a: argparse.Namespace) -> int:
     """Diagnóstico: qué falta para operar. Devuelve 0 si todo lo necesario está."""
-    ok = True
+    ok, on = True, colored()
 
     def line(good: bool, what: str, required: bool = True) -> None:
         nonlocal ok
-        print(f"{'✓' if good else ('✗' if required else '·')} {what}")
+        print(f"  {mark('ok' if good else ('fail' if required else 'off'), on)} {what}")
         ok &= good or not required
 
-    for b in ("nmap", "gobuster", "nikto", "dig", "whois", "theHarvester", "whatweb"):
-        line(shutil.which(b) is not None, f"herramienta {b}", required=False)
-    line(os.path.isfile("/usr/share/wordlists/dirb/common.txt"), "diccionario dirb/common.txt", required=False)
+    print(rule("HERRAMIENTAS", "", on))
+    for t in default_tools().values():
+        line(shutil.which(t.binary) is not None, f"{t.binary:<13} {paint(views.tool_kind(t), DIM, on)}", required=False)
+    line(os.path.isfile(DEFAULT_WORDLIST), f"diccionario {DEFAULT_WORDLIST}", required=False)
+    print(rule("ENTORNO", "", on))
     line(importlib.util.find_spec("textual") is not None, "textual (adverso tui)", required=False)
-    line(hasattr(os, "geteuid") and os.geteuid() == 0, "root: captura en vivo del monitor", required=False)
+    line(hasattr(os, "geteuid") and os.geteuid() == 0, "root (captura en vivo, masscan, tshark)", required=False)
     line(os.path.isfile(a.scope), f"alcance {a.scope}")
+    print(rule("AGENTE", a.backend, on))
     if a.backend == "openai":
         url = (a.url or OPENAI_URL).rstrip("/")
         key = os.environ.get(a.api_key_env)
@@ -143,16 +190,6 @@ def add_monitor_args(p: argparse.ArgumentParser) -> None:
                    help="puntuación mínima para guardar una Sombra; el resto solo se muestra (por defecto 40)")
 
 
-_TIER_COLOR = {"CALMA": "37", "SOSPECHA": "36", "ALERTA": "33", "CAUTELA": "31", "EMERGENCIA": "1;31"}
-
-
-def format_event(ev: Any, color: bool = False) -> str:
-    v = ev.verdict
-    line = (f"{time.strftime('%H:%M:%S', time.localtime(ev.ts))}  {v.score:>3} {v.kind.display:<18} "
-            f"{ev.palace:<24} {ev.domain} ({ev.qtype})  {v.category}")
-    return f"\033[{_TIER_COLOR.get(v.tier.label, '0')}m{line}\033[0m" if color else line
-
-
 def run_monitor(a: argparse.Namespace) -> int:
     """`adverso monitor`: escucha (o lee una captura) y deja Palacios y Sombras en el Store."""
     from ..monitor.core import Monitor, pcap_frames
@@ -160,9 +197,9 @@ def run_monitor(a: argparse.Namespace) -> int:
     from ..monitor.pcap import PcapError
     from ..monitor.procs import ProcessResolver
 
-    color = sys.stdout.isatty()
+    on = colored()
     audit = AuditLog(a.audit)
-    on_event = None if a.quiet else (lambda ev: print(format_event(ev, color), flush=True))
+    on_event = None if a.quiet else (lambda ev: print(views.dns_event(ev, on), flush=True))
     mon = Monitor(Store(a.state), min_score=a.min_score, on_event=on_event,
                   resolver=None if a.pcap else ProcessResolver())
     source = a.pcap or a.iface or "todas"
@@ -204,7 +241,7 @@ def main(argv: list[str] | None = None) -> int:
         q.add_argument("--state", default="adverso.json")
         if name == "report":
             q.add_argument("--out", help="archivo de salida (por defecto, stdout)")
-    c = sub.add_parser("chat", help="sesión interactiva con comandos / (estilo asistente)")
+    c = sub.add_parser("chat", help="sesión interactiva: tareas para el agente y comandos /")
     add_agent_args(c)
     d = sub.add_parser("doctor", help="comprueba herramientas, alcance y modelo")
     add_agent_args(d)
@@ -213,6 +250,7 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("--state", default="adverso.json")
     m.add_argument("--audit", default="audit.log")
     m.add_argument("--bridge", default=None, help="socket del proceso padre para aprobaciones y eventos")
+    m.add_argument("--tools", default="todas", help=TOOLS_HELP)
     m.add_argument("--max-calls", type=int, default=30, help="presupuesto de llamadas por sesión")
     w = sub.add_parser("monitor", help="monitor pasivo de DNS: quién pregunta por qué Sombras (root para escuchar)")
     add_monitor_args(w)
@@ -243,13 +281,13 @@ def main(argv: list[str] | None = None) -> int:
     if a.cmd == "doctor":
         return doctor(a)
     if a.cmd == "palaces":
-        for pl in sorted(Store(a.state).palaces.values(), key=palace_score, reverse=True):
-            print(f"{pl['ip']:<40} {palace_rank(pl).label:<9} {palace_score(pl):>3}  {len(pl['findings'])} sombras")
+        print("\n".join(views.palaces(Store(a.state), colored(), width() if sys.stdout.isatty() else None)))
         return 0
     if a.cmd == "report":
         text = render_markdown(Store(a.state))
         if a.out:
-            open(a.out, "w", encoding="utf8").write(text)
+            with open(a.out, "w", encoding="utf8") as f:
+                f.write(text)
         else:
             print(text)
         return 0
@@ -259,9 +297,9 @@ def main(argv: list[str] | None = None) -> int:
     except FileNotFoundError:
         print(f"No existe {a.scope}. Copia scope.example.toml y declara tus objetivos autorizados.", file=sys.stderr)
         return 2
-    agent = build_agent(a, Executor(scope, AuditLog(a.audit), confirm=ask_operator, store=Store(a.state)))
-    result = agent.run(a.task)
-    print(result.final)
+    agent = build_agent(a, build_executor(a, scope))
+    result = run_task(agent, a.task)
+    print(clean_block(result.final))
     return 0 if result.completed else 1
 
 

@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
+from ..core.text import has_control
+
 MAX_OUTPUT = 2_000_000  # bytes que se conservan de stdout
 
 
@@ -96,6 +98,8 @@ class Tool:
             kind = spec.get("type")
             if kind == "string" and not isinstance(value, str):
                 raise ToolError(f"'{key}' debe ser texto")
+            if isinstance(value, str) and has_control(value):
+                raise ToolError(f"'{key}' lleva caracteres de control o invisibles")
             if kind == "integer" and (isinstance(value, bool) or not isinstance(value, int)):
                 raise ToolError(f"'{key}' debe ser un entero")
             if "enum" in spec and value not in spec["enum"]:

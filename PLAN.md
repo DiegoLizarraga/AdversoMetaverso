@@ -45,7 +45,7 @@ legacy/android/   app original (referencia)
 | 2 | Agente con modelo local | Un modelo pequeño completa un reconocimiento guiado ✅ (qwen3:8b vía Ollama, ~90 s en CPU) |
 | 3 | Adaptador opencode + cliente OpenAI-compatible | Misma tarea con otro agente ✅ (opencode 1.19.6 + qwen3:4b-instruct, ~4 min en CPU) |
 | 4 | Monitor pasivo y TUI | Palacios y Sombras visibles en vivo ✅ (TUI + captura real en el laboratorio, con nmap escribiendo a la vez) |
-| 5 | Más herramientas | masscan, ffuf, nuclei, tshark… cubiertas (el servidor MCP propio ya existe: fase 3) |
+| 5 | Más herramientas | masscan, ffuf, nuclei, tshark… cubiertas ✅ (y sslscan, searchsploit, subfinder; 14 en total) |
 | 6 | Claude | Al final |
 
 ## Notas de la fase 2
@@ -88,3 +88,21 @@ legacy/android/   app original (referencia)
   cada tramo, es un artefacto del renderizado, no de la TUI.
 - Pendiente: conexiones (/proc/net/tcp ↔ IPs de las respuestas DNS), filtro BPF en el núcleo para redes con
   mucho tráfico, y lanzar tareas del agente desde la propia TUI (con la confirmación como diálogo).
+
+## Notas de la fase 5
+- Siete herramientas nuevas con el mismo contrato: opciones cerradas, sin flags libres, parser a JSON e ingesta a
+  Sombras. Los parsers salen de la salida real de cada binario en Kali, no de la documentación.
+- Alcance y redirecciones: whatweb seguía redirecciones por defecto, así que un sitio autorizado podía mandarlo contra
+  un tercero. `tests/test_tools_live.py` lo comprueba con los cinco binarios web reales (y falla si se quita el arreglo).
+- El diccionario era cualquier fichero del disco (se envía línea a línea al objetivo): ahora, lista de directorios con
+  rutas reales. La aprobación mostraba la orden en crudo: un argumento con secuencias de escape podía taparla.
+- nikto: se clasificaba también el texto de la URL de referencia (`…/vulnerabilities/…`), y una cabecera ausente
+  puntuaba 82: un nginx de fábrica salía como EMERGENCIA.
+- nuclei: `-ni` (sin interactsh), `-dr` (sin redirecciones), `-pt http,ssl`, etiquetas peligrosas excluidas y `-dut`
+  (solo firmadas) salvo que el operador indique su directorio. Sin plantillas descargadas, lo dice y no ejecuta.
+- masscan no vale en loopback; nmap sustituye su Sombra cuando identifica el servicio.
+- Aspecto: `ui/term.py` (color, reglas, medidores, línea de estado) y `ui/views.py` (vistas comunes a CLI y sesión).
+  Sin color si se canaliza o con `NO_COLOR`. Solo símbolos de ancho simple.
+- Las 14 herramientas son 2.666 tokens de prompt; el equipo `recon`, 1.374 (150 s de lectura en CPU, 344 s la tarea con
+  opencode y qwen3:4b-instruct). Por eso `--tools`. Con la máquina ocupada, las 14 pasaron de 10 min y caducaron.
+- Pendiente: hydra, sqlmap y metasploit (decisión del operador: prueban credenciales y explotan), y amass/bettercap.
