@@ -161,6 +161,7 @@ def run_mcp(a: Any) -> int:
     bridge = BridgeClient(bridge_path) if bridge_path else None
     executor = Executor(scope, AuditLog(a.audit), confirm=bridge.confirm if bridge else deny_all,
                         tools=tools, store=Store(a.state))
+    executor.begin_task(" ".join((a.task_names or "").split(",")))
     server = McpServer(executor, max_calls=a.max_calls, on_event=bridge.event if bridge else None)
     server.serve()
     return 0

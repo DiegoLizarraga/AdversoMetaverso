@@ -151,6 +151,7 @@ class Agent:
         self.on_event(ev)
 
     def run(self, task: str) -> AgentResult:
+        self.executor.begin_task(task)
         native = self.client.native_tools
         schemas = self.executor.schemas()
         system = SYSTEM_PROMPT

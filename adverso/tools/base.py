@@ -78,6 +78,8 @@ class Tool:
     #: Pasiva: consulta a terceros, no al objetivo. Se salta la guardia de alcance
     #: (el nombre se valida igualmente y todo queda auditado).
     passive: bool = False
+    #: Sin red: consulta solo datos locales (p. ej. la copia de Exploit-DB). Ni alcance ni tarea.
+    offline: bool = False
     timeout: int = 300
     #: JSON Schema de los argumentos que ve el agente.
     parameters: dict[str, Any] = {}

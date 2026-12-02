@@ -84,9 +84,9 @@ class ProcessResolver:
         self.min_scan = min_scan
         self._owners: dict[int, tuple[str, str]] = {}  # inode → (pid, nombre)
         self._recent: OrderedDict[str, None] = OrderedDict()  # pids que consultaron hace poco
-        self._scanned = 0.0
+        self._scanned = float("-inf")  # el reloj monotónico puede empezar cerca de 0 (arranque)
         self._local: set[str] = set()
-        self._local_at = 0.0
+        self._local_at = float("-inf")
 
     def is_local(self, ip: str) -> bool:
         if time.monotonic() - self._local_at > 30:

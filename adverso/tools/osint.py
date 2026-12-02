@@ -198,6 +198,7 @@ class SearchSploit(Tool):
     binary = "searchsploit"
     description = "Busca exploits públicos de un producto y versión en la copia local de Exploit-DB. No toca la red."
     passive = True
+    offline = True
     timeout = 60
     parameters = {"type": "object", "properties": {
         "query": {"type": "string", "description": "producto y versión, ej. 'vsftpd 2.3.4'"}}, "required": ["query"]}

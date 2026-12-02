@@ -13,6 +13,7 @@ valida argumentos, aplica el alcance, pide confirmación y audita.
 ## Uso
 
 ```bash
+pip install ".[tui]"                  # opcional: comando `adverso` (si no, python -m adverso)
 cp scope.example.toml scope.toml      # declara TUS objetivos autorizados
 python -m adverso doctor              # qué herramientas y modelo tienes
 python -m adverso chat                # sesión interactiva (recomendado)
@@ -102,7 +103,7 @@ y los de los binarios reales (`tests/test_tools_live.py`) también se ejecutan a
 
 | Herramienta | Tipo | Notas |
 | --- | --- | --- |
-| `dns_lookup` (dig), `whois_lookup`, `subfinder_domain`, `harvest_domain` (theHarvester) | **pasiva** | consultan a terceros; sin alcance, con auditoría |
+| `dns_lookup` (dig), `whois_lookup`, `subfinder_domain`, `harvest_domain` (theHarvester) | **pasiva** | consultan a terceros: libres para lo que está en el alcance o en tu tarea; lo demás pide aprobación |
 | `searchsploit_lookup` | **pasiva** | copia local de Exploit-DB; no toca la red |
 | `nmap_scan`, `whatweb_fingerprint`, `tls_scan` (sslscan) | activa | exigen alcance; perfiles cerrados, sin flags libres |
 | `tshark_capture` | activa | solo escucha el tráfico del objetivo autorizado; conversaciones y nombres, nunca contenido (root) |
@@ -120,6 +121,8 @@ y los de los binarios reales (`tests/test_tools_live.py`) también se ejecutan a
 
 ## Garantías
 
+- **Pasivas a la vista:** no tocan el objetivo, pero cuentan a terceros qué investigas: sin preguntar solo
+  consultan lo que está en el alcance o lo que nombraste en tus tareas (y sus subdominios).
 - **Alcance:** nada activo se ejecuta fuera de `scope.toml`. Si el objetivo es un nombre,
   la herramienta recibe la IP ya validada (sin carrera DNS) y se rechazan URLs `user@host`.
   Ninguna herramienta web sigue redirecciones: un sitio autorizado no puede mandarnos contra otro.

@@ -39,7 +39,8 @@ def ask_operator(tool: Tool, target: str, cmd: list[str], timeout: float = APPRO
 
     on, cols = colored(sys.stderr), width(sys.stderr)
     with STATUS:  # la línea de estado no pisa la pregunta
-        STATUS.say("\n" + rule("ACCIÓN INTRUSIVA", "", on, min(cols, 78)))
+        title = "ACCIÓN INTRUSIVA" if tool.intrusive else "CONSULTA FUERA DEL ALCANCE Y DE LA TAREA"
+        STATUS.say("\n" + rule(title, "", on, min(cols, 78)))
         order = shlex.join(clean(c) for c in cmd)
         for line in fields([("herramienta", clean(tool.name)), ("objetivo", clean(target)),
                             ("orden", paint(order, BOLD, on))], on, 11):
@@ -251,6 +252,7 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("--audit", default="audit.log")
     m.add_argument("--bridge", default=None, help="socket del proceso padre para aprobaciones y eventos")
     m.add_argument("--tools", default="todas", help=TOOLS_HELP)
+    m.add_argument("--task-names", default="", help="dominios/IP de la tarea: las pasivas los consultan sin preguntar")
     m.add_argument("--max-calls", type=int, default=30, help="presupuesto de llamadas por sesión")
     w = sub.add_parser("monitor", help="monitor pasivo de DNS: quién pregunta por qué Sombras (root para escuchar)")
     add_monitor_args(w)

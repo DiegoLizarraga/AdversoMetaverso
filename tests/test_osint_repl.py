@@ -45,6 +45,7 @@ def test_pasiva_no_exige_alcance_pero_activa_si(tmp_path):
 
     store = Store(tmp_path / "s.json")
     ex = Executor(scope, AuditLog(tmp_path / "a.log"), tools={"dns_lookup": FakeDig(), "whatweb_fingerprint": WhatWeb()}, store=store)
+    ex.begin_task("OSINT de example.com")  # el operador lo nombró: la pasiva no necesita alcance
     r = ex.run("dns_lookup", {"domain": "example.com"})
     assert r["ok"] and ran and "example.com" in store.palaces
     assert not ex.run("whatweb_fingerprint", {"url": "http://example.com"})["ok"]  # activa: fuera de alcance

@@ -8,6 +8,7 @@ llama a una herramienta directamente.
 from __future__ import annotations
 
 import ipaddress
+import re
 import time
 from typing import Any, Callable
 
@@ -26,6 +27,14 @@ from .tshark import Tshark
 
 #: Recibe (herramienta, objetivo, comando) y devuelve True si el humano aprueba.
 Confirm = Callable[[Tool, str, list[str]], bool]
+
+
+_NAMES = re.compile(r"(?<![\w.-])((?:[a-z0-9_-]+\.)+[a-z]{2,63}|\d{1,3}(?:\.\d{1,3}){3}(?:/\d{1,2})?)(?![\w-])", re.I)
+
+
+def names_in(text: str) -> set[str]:
+    """Dominios e IPv4 que aparecen en un texto (la tarea del operador)."""
+    return {m.lower().rstrip(".") for m in _NAMES.findall(text or "")}
 
 
 def deny_all(tool: Tool, target: str, cmd: list[str]) -> bool:
@@ -72,6 +81,35 @@ class Executor:
         self.audit = audit
         self.confirm = confirm
         self.tools = tools if tools is not None else default_tools()
+        #: Nombres e IP que el operador escribió en sus tareas de esta sesión.
+        self.task_names: set[str] = set()
+
+    def begin_task(self, task: str) -> None:
+        """Lo que el operador nombra en una tarea queda autorizado para las pasivas."""
+        self.task_names |= names_in(task)
+
+    def passive_known(self, target: str) -> bool:
+        """¿Puede una pasiva consultarlo sin preguntar? Si está en el alcance o en la tarea.
+
+        Las pasivas no tocan el objetivo, pero sí le cuentan a terceros (DNS, WHOIS,
+        fuentes de subdominios) qué se investiga: un modelo que se inventa un dominio
+        no debe poder hacerlo a escondidas.
+        """
+        t = target.strip().lower().rstrip(".")
+        try:
+            net = ipaddress.ip_network(t, strict=False)
+        except ValueError:
+            net = None
+        if net is not None:
+            nets = list(self.scope.networks)
+            for n in self.task_names:  # también las IP y redes que nombró el operador
+                try:
+                    nets.append(ipaddress.ip_network(n, strict=False))
+                except ValueError:
+                    pass
+            return any(net.subnet_of(n) for n in nets if n.version == net.version)
+        known = self.scope.hosts | self.scope.wildcards | self.task_names
+        return any(t == n or t.endswith("." + n) for n in known)
 
     def schemas(self) -> list[dict[str, Any]]:
         return [t.schema() for t in self.tools.values()]
@@ -93,6 +131,13 @@ class Executor:
         pin = None
         if tool.passive:
             cmd = tool.build_command(args)
+            if not tool.offline and not self.passive_known(target):
+                approved = self.confirm(tool, target, cmd)
+                self.audit.record("confirmation", tool=name, target=target, approved=approved,
+                                  reason="pasiva fuera del alcance y de la tarea")
+                if not approved:
+                    return {"ok": False, "error": f"{target} no está en el alcance ni en la tarea: consulta no aprobada "
+                                                  "por el operador. Investiga solo lo que se te ha pedido."}
         else:
             try:
                 ips = self.scope.check(target)

@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ..mcp.bridge import BridgeServer
-from ..tools.executor import Confirm, default_tools
+from ..tools.executor import Confirm, default_tools, names_in
 from .base import MAX_CALLS_PER_TURN, SYSTEM_PROMPT, AgentResult, Event, strip_think
 
 AGENT_NAME = "metaverso"
@@ -54,11 +54,13 @@ class OpencodeAgent:
         self.on_event = on_event or (lambda e: None)
         self.opencode_bin = opencode_bin
         self.tools = tools
+        self.task_names: set[str] = set()  # acumulados en la sesión, como en Executor
 
     def mcp_command(self, bridge: str) -> list[str]:
         return [sys.executable, "-m", "adverso", "mcp", "--scope", self.scope_path, "--audit", self.audit_path,
                 "--state", self.state_path, "--bridge", bridge,
-                "--max-calls", str(self.max_steps * MAX_CALLS_PER_TURN), "--tools", self.tools]
+                "--max-calls", str(self.max_steps * MAX_CALLS_PER_TURN), "--tools", self.tools,
+                "--task-names", ",".join(sorted(self.task_names))]
 
     def config(self, bridge: str) -> dict[str, Any]:
         """Configuración de opencode (esquema 1.x, verificado con opencode 1.19.6)."""
@@ -152,6 +154,7 @@ class OpencodeAgent:
         return final, error
 
     def run(self, task: str) -> AgentResult:
+        self.task_names |= names_in(task)
         events: list[Event] = []
 
         def on_event(kind: str, data: dict[str, Any]) -> None:
@@ -161,7 +164,7 @@ class OpencodeAgent:
 
         def confirm(name: str, target: str, cmd: list[str]) -> bool:
             tool = default_tools().get(name)
-            return tool is not None and tool.intrusive and bool(self.confirm(tool, target, cmd))
+            return tool is not None and bool(self.confirm(tool, target, cmd))  # el humano decide siempre
 
         def fail(text: str) -> AgentResult:
             on_event("error", {"error": text})

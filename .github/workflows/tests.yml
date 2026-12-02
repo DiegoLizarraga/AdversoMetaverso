@@ -1,0 +1,31 @@
+# Tests en cada push a main y en cada pull request.
+# Sin root ni herramientas de Kali: los tests que las necesitan se omiten solos
+# (se ejecutan en el laboratorio: docker compose -f docker/compose.yml run --rm kali python3 -m pytest).
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Instalar
+        run: python -m pip install ".[dev]"
+      - name: Tests
+        run: python -m pytest -q -rs
+      - name: El comando instalado arranca
+        run: adverso --help

@@ -1,6 +1,10 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "adverso"
-version = "0.1.0"
+version = "0.5.0"
 description = "Metaverso de agentes para Kali/Debian: reconocimiento y monitor con estética Persona 5"
 requires-python = ">=3.11"
 dependencies = []
@@ -8,6 +12,9 @@ dependencies = []
 [project.optional-dependencies]
 tui = ["textual>=8"]
 dev = ["pytest", "textual>=8"]
+
+[project.scripts]
+adverso = "adverso.ui.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["adverso*"]

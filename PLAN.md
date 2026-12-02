@@ -11,7 +11,7 @@ metáfora de Persona 5: Palacio = host/servicio, Sombra = dominio/hallazgo.
   confirmación humana para acciones intrusivas (hydra, sqlmap, metasploit) y
   registro de auditoría.
 - Monitor de red local: incluido como módulo (fase 4).
-- Claude: fuera por ahora; solo se deja la interfaz preparada (stub).
+- Claude: fuera por ahora. La interfaz ya está lista (`LLMClient`/`Runner` en `agents/base.py`): falta el cliente.
 
 ## kali-mcp-server: evaluación
 Expone 12 herramientas (nmap, nikto, gobuster, dirb, sqlmap, hydra, john, wpscan,
@@ -24,15 +24,15 @@ herramientas, no como dependencia directa.**
 ## Estructura
 ```
 adverso/
-  core/     modelos, motor de amenazas, registro, estado (SQLite)
+  core/     modelos, motor de amenazas, registro, estado (JSON transaccional), saneado de texto
   tools/    una herramienta Kali por módulo: esquema + ejecución + parser JSON
   scope/    objetivos autorizados, política de confirmación, auditoría
-  agents/   base (bucle e interfaz), ollama, openai_compat, opencode, claude (stub)
+  agents/   base (bucle e interfaz), ollama, openai_compat, opencode (claude: fase 6)
   mcp/      servidor MCP propio (stdio) y canal con el proceso padre
-  monitor/  monitor pasivo DNS/conexiones
-  ui/       TUI y CLI
+  monitor/  monitor pasivo de DNS (conexiones: pendiente)
+  ui/       CLI, sesión interactiva, TUI; estilo de terminal y vistas comunes
   reports/  tarjeta de presentación (md/html)
-tests/
+tests/    (CI: .github/workflows/tests.yml, sin root; el resto, en el laboratorio)
 docker/   laboratorio: Kali + opencode, Ollama, objetivo (nginx)
 legacy/android/   app original (referencia)
 ```
@@ -106,3 +106,20 @@ legacy/android/   app original (referencia)
 - Las 14 herramientas son 2.666 tokens de prompt; el equipo `recon`, 1.374 (150 s de lectura en CPU, 344 s la tarea con
   opencode y qwen3:4b-instruct). Por eso `--tools`. Con la máquina ocupada, las 14 pasaron de 10 min y caducaron.
 - Pendiente: hydra, sqlmap y metasploit (decisión del operador: prueban credenciales y explotan), y amass/bettercap.
+
+## Correcciones tras la fase 5
+- Pasivas: sin preguntar solo consultan lo que está en el alcance o lo que el operador nombró en sus tareas (y sus
+  subdominios); lo demás pide aprobación. searchsploit queda fuera (no sale a la red). En una prueba el modelo se
+  inventó un dominio y le lanzó whois y dig sin que nadie lo viera.
+- CI en GitHub con Python 3.11 y 3.13 (`pip install ".[dev]"` y tests sin root); comando `adverso` al instalar.
+- Monitor: tras arrancar la máquina, el reloj monotónico empieza cerca de 0 y la caché de IP locales no se cargaba
+  en los primeros 30 s (las consultas locales salían con la IP en vez del proceso).
+
+## Pendiente
+- Fase 6: cliente de Claude (con clave de API; los resultados saldrían a un servicio externo).
+- TUI: lanzar tareas del agente desde ella, con la aprobación como diálogo.
+- Monitor: conexiones (/proc/net/tcp ↔ IPs de las respuestas DNS) y filtro BPF en el núcleo.
+- Herramientas: hydra, sqlmap y metasploit (decisión del operador), amass, bettercap.
+- Probar: opencode con un proveedor remoto y con `qwen3:8b`; nuclei con las plantillas oficiales; masscan
+  solo tiene prueba manual (en loopback no funciona).
+
